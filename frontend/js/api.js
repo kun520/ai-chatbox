@@ -16,13 +16,13 @@ const API_BASE = getApiBase();
 
 function loginCompanyCode() {
     const params = new URLSearchParams(window.location.search);
-    return params.get('company_code') || params.get('c') || '';
+    return params.get('c') || '';
 }
 
 async function sendQuery(text) {
     const companyCode = loginCompanyCode();
     if (!companyCode) {
-        throw new Error('缺少登录公司编码。请由登录系统使用 ?company_code=公司编码 打开本页面。');
+        throw new Error('缺少登录公司编码。请由登录系统使用 ?c=公司编码 打开本页面。');
     }
     const resp = await fetch(`${API_BASE}/query`, {
         method: 'POST',

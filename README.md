@@ -1,12 +1,16 @@
-# LangGraph RAG 助手
+# AI T-SQL 数据助手
 
-这是对原 Flask/Vanna/ChromaDB 项目的独立重构版本。后端使用 FastAPI，智能体由 LangGraph 编排，模型通过 LangChain 的 OpenAI 兼容接口接入；向量数据库选用 **Qdrant**（本地持久化模式），不使用 ChromaDB。
+基于 LangChain + LangGraph + RAG + LoRA + Qdrant（本地持久化）的自然语言查询助手：输入问题，智能体通过 function calling 生成只读 T-SQL 并执行，结果直接以表格展示在页面上。不使用 ChromaDB。
 
 ## 架构
 
-`上传 TXT/MD/PDF → 切分 → BGE Embedding → Qdrant → LangGraph 工具节点 → 兼容 OpenAI 的聊天模型 → API`
+`自然语言 → LangGraph 智能体 → function calling 生成 T-SQL → sqlglot 只读校验 → SQL Server 执行 → 前端表格`
 
-LangGraph 会让模型在需要时函数调用以下工具：`search_knowledge_base`（RAG 检索）、`get_current_time`、`calculate`、`get_ocean_job_summary`（可选的安全业务汇总查询）。工具调用记录会在 `/api/chat` 的 `tool_calls` 字段返回。每个 `thread_id` 在当前进程内都有自己的会话记忆。
+- 模型通过 OpenAI 兼容接口接入（默认阿里云百炼），只暴露一个 `run_readonly_tsql` 工具。
+- 生成的 SQL 必须包含 `create_company = :company_code`，公司编码由服务端绑定，模型无法伪造或读取其他公司数据。
+- sqlglot 校验仅允许单条 `SELECT` / CTE / `UNION ALL`，禁止写操作、DDL、`EXEC`、注释；最多返回 200 行。
+- 向量库使用 Qdrant（本地模式），默认从 `data/database_schema.md` 读取表结构；`ENABLE_SCHEMA_RAG=true` 时可切换到向量检索。
+- LoRA 微调脚本见 `scripts/finetune_lora.py`。
 
 ## 安装与启动
 
@@ -19,31 +23,38 @@ pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-编辑 `.env`，填入 `OPENAI_API_KEY`。DashScope 用户可保持默认 `OPENAI_BASE_URL`，并将 `CHAT_MODEL` 修改为已开通的模型。启动：
+编辑 `.env`，填入 `OPENAI_API_KEY`、`DATABASE_URL`（SQL Server 连接串）。DashScope 用户可保持默认 `OPENAI_BASE_URL`，并将 `CHAT_MODEL` 修改为已开通的模型。启动：
 
 ```powershell
 python main.py
 ```
 
-打开 `http://127.0.0.1:8000/docs` 即可使用 Swagger UI。
+浏览器打开 `http://127.0.0.1:5088/index.html?c=你的公司编码`，Swagger 文档在 `http://127.0.0.1:5088/docs`。
 
-## API 示例
+前端必须从登录系统带 `?c=` 打开；请求体也会携带 `company_code`，服务端据此绑定 SQL 参数。
+
+## API
 
 ```powershell
-# 上传知识库文件
-curl.exe -X POST http://127.0.0.1:8000/api/documents -F "files=@D:\docs\员工手册.pdf"
+# 自然语言 → 只读 T-SQL → 执行结果
+curl.exe -X POST http://127.0.0.1:5088/api/query -H "Content-Type: application/json" -d "{\"message\":\"近三个月每月海运总重量\",\"company_code\":\"tp\"}"
 
-# 发起对话；模型会自行决定是否 function calling
-curl.exe -X POST http://127.0.0.1:8000/api/chat -H "Content-Type: application/json" -d "{\"message\":\"员工手册中的年假规则是什么？\"}"
+# 知识库对话（模型自行决定是否 function calling）
+curl.exe -X POST http://127.0.0.1:5088/api/chat -H "Content-Type: application/json" -d "{\"message\":\"员工手册中的年假规则是什么？\",\"company_code\":\"tp\"}"
+
+# 健康检查
+curl.exe http://127.0.0.1:5088/health
 ```
 
-Qdrant 数据默认保存在 `data/qdrant`，可在 `.env` 中改为绝对路径。首次上传/检索会下载 embedding 模型。
+## 已固化的业务规则
 
-如果需要保留旧项目的海运汇总能力，在 `.env` 的 `DATABASE_URL` 中设置 SQLAlchemy 连接串，例如 `mssql+pyodbc://user:password@host/database?driver=ODBC+Driver+18+for+SQL+Server`。模型只能调用固定的聚合函数，日期和业务类型通过参数绑定，不能生成或执行任意 SQL。
+- 公司隔离：所有 `ocean_job`、`air_job`、`invoice` 查询必须含 `create_company = :company_code`。
+- 金额排行：海运单金额必须 `JOIN invoice`（`invoice.job_no = ocean_job.job_no`），按 `SUM(invoice.home_amount)` 聚合排序。
+- 打开单据：`打开/查看 <单号>` 使用三表 `UNION ALL` 模板，按海运（`job_no/hbl_no/mbl_no/container_no/booking_no`）、空运（`hawb_no/mawb_no`）、发票（`invoice_no/apply_invoice_no`）匹配，每个分支 `TOP 20`，`type` 分别为 `SEA`/`AIR`/`INV`。
 
 ## LoRA 微调
 
-LoRA 用于让模型学习稳定的回答风格或专业任务格式；知识更新应继续通过 RAG，而不是反复微调。准备 JSONL，每行含 `instruction`、可选 `input`、`output`，格式见 [data/train.example.jsonl](data/train.example.jsonl)。需要 NVIDIA GPU 和匹配的 CUDA PyTorch：
+LoRA 用于让模型学习稳定的回答风格或专业任务格式；知识更新应继续通过 RAG，而不是反复微调。准备 JSONL，每行含 `instruction`、可选 `input`、`output`，格式见 `data/train.example.jsonl`。需要 NVIDIA GPU 和匹配的 CUDA PyTorch：
 
 ```powershell
 python scripts/finetune_lora.py --model Qwen/Qwen2.5-3B-Instruct --dataset data/train.jsonl --output artifacts/lora-adapter
@@ -53,4 +64,4 @@ python scripts/finetune_lora.py --model Qwen/Qwen2.5-3B-Instruct --dataset data/
 
 ## 安全说明
 
-旧版 `config.py` 曾包含明文凭据。请立即轮换其中出现过的模型密钥和数据库口令；本重构代码不读取它们，也不会把任何密钥写入仓库。
+代码不包含任何真实密钥，凭据只放在根目录 `.env`（已被 `.gitignore` 忽略）。`.env.example` 是模板。如果旧版本曾在 `config.py` 中暴露过模型密钥或数据库口令，请立即轮换。
