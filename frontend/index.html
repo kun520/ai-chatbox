@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI T-SQL 数据助手</title>
+    <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+    <div class="app-container">
+        <!-- 左侧面板（现在占满全屏） -->
+        <div class="left-panel full-width">
+            <div class="panel-header">
+                <div class="logo">🧠</div>
+                <h1>AI T-SQL 数据助手</h1>
+                <span class="badge">LangGraph</span>
+            </div>
+            <!-- 对话历史 -->
+            <div class="chat-history" id="chatHistory">
+                <!-- 消息由 JS 动态渲染 -->
+            </div>
+            <!-- 输入区域 -->
+            <div class="input-area">
+                <div class="input-row">
+                    <textarea id="userInput" rows="1" placeholder="例如：查询近三个月每月海运总重量"></textarea>
+                </div>
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px;">
+                    <button class="btn-send" id="sendBtn"><span>↵</span> 生成并执行 T-SQL</button>
+                    <button class="btn-clear" id="btnClear">✕ 清空</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <script src="js/api.js"></script>
+    <script src="js/app.js"></script>
+</body>
+</html>
