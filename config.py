@@ -1,6 +1,7 @@
 """Single configuration source for the LangGraph T-SQL application."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Annotated
 
@@ -24,11 +25,18 @@ class Settings(BaseSettings):
     openai_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     chat_model: str = "qwen-plus"
     embedding_model: str = "BAAI/bge-small-zh-v1.5"
+    # Mirror for huggingface.co when the default host is unreachable.
+    hf_endpoint: str | None = None
     qdrant_path: Path = Path("data/qdrant")
     qdrant_collection: str = "knowledge_base"
+    # Table-schema embeddings live in their own collection so knowledge-base
+    # retrieval never returns schema fragments (and vice versa).
+    qdrant_schema_collection: str = "database_schema"
     enable_schema_rag: bool = False
     database_url: str | None = None
     sql_query_limit: int = 100
+    app_host: str = "127.0.0.1"
+    app_port: int = 5088
     cors_origins: Annotated[list[str], BeforeValidator(_split_csv)] = ["http://localhost:5088"]
 
     @field_validator("qdrant_path", mode="before")
@@ -38,3 +46,8 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+# huggingface_hub resolves HF_ENDPOINT once, at import time. Entrypoints import
+# config before any embedding code, so setting it here takes effect.
+if settings.hf_endpoint:
+    os.environ.setdefault("HF_ENDPOINT", settings.hf_endpoint)

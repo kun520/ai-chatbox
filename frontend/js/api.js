@@ -19,20 +19,39 @@ function loginCompanyCode() {
     return params.get('c') || '';
 }
 
-async function sendQuery(text) {
+// 每个浏览器标签页一个会话 id，避免多人共享服务端会话记忆
+function sessionThreadId() {
+    const key = 'chatbox_thread_id';
+    let id = sessionStorage.getItem(key);
+    if (!id) {
+        id = window.crypto && crypto.randomUUID
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        sessionStorage.setItem(key, id);
+    }
+    return id;
+}
+
+async function requestJson(path, body) {
     const companyCode = loginCompanyCode();
     if (!companyCode) {
         throw new Error('缺少登录公司编码。请由登录系统使用 ?c=公司编码 打开本页面。');
     }
-    const resp = await fetch(`${API_BASE}/query`, {
+    const resp = await fetch(`${API_BASE}/${path}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text, thread_id: 'web', company_code: companyCode })
+        body: JSON.stringify({ ...body, company_code: companyCode })
     });
     if (!resp.ok) {
-        const err = await resp.json();
-        throw new Error(err.detail?.error || '请求失败');
+        let payload = null;
+        try { payload = await resp.json(); } catch (ignored) { /* 非 JSON 错误体 */ }
+        const detail = payload && payload.detail;
+        const message = (detail && detail.error) || (typeof detail === 'string' ? detail : '') || (payload && payload.error) || '请求失败';
+        throw new Error(message);
     }
     return resp.json();
 }
 
+async function sendChat(text) {
+    return requestJson('chat', { message: text, thread_id: sessionThreadId() });
+}

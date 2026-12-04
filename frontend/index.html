@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AI T-SQL 数据助手</title>
+    <title>企业智能助手</title>
     <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
@@ -12,8 +12,7 @@
         <div class="left-panel full-width">
             <div class="panel-header">
                 <div class="logo">🧠</div>
-                <h1>AI T-SQL 数据助手</h1>
-                <span class="badge">LangGraph</span>
+                <h1>企业智能助手</h1>
             </div>
             <!-- 对话历史 -->
             <div class="chat-history" id="chatHistory">
@@ -22,10 +21,10 @@
             <!-- 输入区域 -->
             <div class="input-area">
                 <div class="input-row">
-                    <textarea id="userInput" rows="1" placeholder="例如：查询近三个月每月海运总重量"></textarea>
+                    <textarea id="userInput" rows="1" placeholder="请输入你的问题"></textarea>
                 </div>
                 <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px;">
-                    <button class="btn-send" id="sendBtn"><span>↵</span> 生成并执行 T-SQL</button>
+                    <button class="btn-send" id="sendBtn"><span>↵</span> <span id="sendLabel">发送</span></button>
                     <button class="btn-clear" id="btnClear">✕ 清空</button>
                 </div>
             </div>

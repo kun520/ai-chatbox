@@ -1,7 +1,10 @@
 .env
 .venv/
+.vscode/
+docs/
 venv/
 __pycache__/
 *.py[cod]
 data/qdrant/
 artifacts/
+2026-[0-9][0-9]-[0-9][0-9]/

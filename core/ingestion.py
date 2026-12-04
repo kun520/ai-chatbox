@@ -6,7 +6,7 @@ from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
 
-from rag_app.vector_store import add_documents
+from core.vector_store import add_documents
 
 SUPPORTED_SUFFIXES = {".txt", ".md", ".pdf"}
 
@@ -21,8 +21,15 @@ def load_file(path: Path) -> list[Document]:
     return [Document(page_content=path.read_text(encoding="utf-8"), metadata={"source": path.name})]
 
 
-def ingest_files(paths: list[Path]) -> tuple[int, int, list[str]]:
+def ingest_files(paths: list[Path], company_code: str) -> tuple[int, int, list[str]]:
+    """Load, split and index files into the current company's knowledge scope.
+
+    Every chunk is tagged with ``company_code`` so retrieval can enforce tenant
+    isolation. Documents indexed without that tag are never returned.
+    """
     docs = [document for path in paths for document in load_file(path)]
+    for document in docs:
+        document.metadata.update({"company_code": company_code, "kind": "knowledge"})
     chunks = RecursiveCharacterTextSplitter(chunk_size=700, chunk_overlap=120).split_documents(docs)
     if chunks:
         add_documents(chunks)
