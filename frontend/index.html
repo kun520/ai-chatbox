@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>企业智能助手</title>
+    <title>MCE AI System</title>
     <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
@@ -11,8 +11,8 @@
         <!-- 左侧面板（现在占满全屏） -->
         <div class="left-panel full-width">
             <div class="panel-header">
-                <div class="logo">🧠</div>
-                <h1>企业智能助手</h1>
+                <img src="./img/logo.png" class="logo">
+                <h1>MCE AI System</h1>
             </div>
             <!-- 对话历史 -->
             <div class="chat-history" id="chatHistory">
@@ -21,11 +21,11 @@
             <!-- 输入区域 -->
             <div class="input-area">
                 <div class="input-row">
-                    <textarea id="userInput" rows="1" placeholder="请输入你的问题"></textarea>
+                    <textarea id="userInput" rows="1" placeholder="Ask anything on GICA systems"></textarea>
                 </div>
                 <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px;">
-                    <button class="btn-send" id="sendBtn"><span>↵</span> <span id="sendLabel">发送</span></button>
-                    <button class="btn-clear" id="btnClear">✕ 清空</button>
+                    <button class="btn-send" id="sendBtn"><span id="sendLabel">Submit</span></button>
+                    <button class="btn-clear" id="btnClear">Clear Screen</button>
                 </div>
             </div>
         </div>
