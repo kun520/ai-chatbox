@@ -4,33 +4,37 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>MCE AI System</title>
-    <link rel="stylesheet" href="css/style.css" />
+    <link rel="stylesheet" href="css/style.css?v=20261208d" />
 </head>
 <body>
     <div class="app-container">
-        <!-- 左侧面板（现在占满全屏） -->
-        <div class="left-panel full-width">
+        <!-- 左侧：标题、登录信息与历史提问 -->
+        <aside class="sidebar">
             <div class="panel-header">
                 <img src="./img/logo.png" class="logo">
-                <h1>MCE AI System</h1>
+                <div class="header-text">
+                    <h1>MCE AI System</h1>
+                    <div class="login-info" id="loginInfo"></div>
+                </div>
             </div>
-            <!-- 对话历史 -->
-            <div class="chat-history" id="chatHistory">
-                <!-- 消息由 JS 动态渲染 -->
+            <div class="asking-list" id="askingsList">
+                <!-- 历史提问由 JS 动态渲染 -->
             </div>
-            <!-- 输入区域 -->
+        </aside>
+        <!-- 右侧：提问与结果 -->
+        <main class="chat-panel empty" id="chatPanel">
+            <div class="chat-body" id="chatHistory">
+                <!-- 欢迎语与消息由 JS 动态渲染 -->
+            </div>
             <div class="input-area">
-                <div class="input-row">
-                    <textarea id="userInput" rows="1" placeholder="Ask anything on GICA systems"></textarea>
-                </div>
-                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px;">
-                    <button class="btn-send" id="sendBtn"><span id="sendLabel">Submit</span></button>
-                    <button class="btn-clear" id="btnClear">Clear Screen</button>
+                <div class="input-box">
+                    <textarea id="userInput" placeholder="Ask anything on GICA systems"></textarea>
+                    <button class="btn-send" id="sendBtn" title="发送" aria-label="发送">↑</button>
                 </div>
             </div>
-        </div>
+        </main>
     </div>
-    <script src="js/api.js"></script>
-    <script src="js/app.js"></script>
+    <script src="js/api.js?v=20261208d"></script>
+    <script src="js/app.js?v=20261208d"></script>
 </body>
 </html>

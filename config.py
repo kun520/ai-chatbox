@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     project_root: Path = Path(__file__).resolve().parent
     openai_api_key: str
     openai_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
-    chat_model: str = "qwen-plus"
+    chat_model: str = "qwen3.7-plus"
     embedding_model: str = "BAAI/bge-small-zh-v1.5"
     # Mirror for huggingface.co when the default host is unreachable.
     hf_endpoint: str | None = None

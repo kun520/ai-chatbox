@@ -48,7 +48,7 @@ def build_graph(company_code: str):
     return workflow.compile(checkpointer=_CHECKPOINTER)
 
 
-def ask(message: str, thread_id: str, company_code: str) -> tuple[str, list[dict], list[dict[str, str | int | None]], dict | None]:
+def ask(message: str, thread_id: str, company_code: str) -> tuple[str, list[dict], list[dict[str, str | int | None]], dict | None, str]:
     # Conversation memory is keyed by company as well as thread_id so two companies
     # reusing the same browser thread_id never share history.
     scoped_thread_id = f"{company_code}:{thread_id}"
@@ -56,9 +56,14 @@ def ask(message: str, thread_id: str, company_code: str) -> tuple[str, list[dict
     messages = result["messages"]
     answer = next((item.content for item in reversed(messages) if isinstance(item, AIMessage) and item.content), "未生成回答。")
     calls = [call for item in messages if isinstance(item, AIMessage) for call in (item.tool_calls or [])]
+    # Checkpointed history contains earlier turns; only the tool outputs of the
+    # latest user message may drive this response's table and sources.
+    last_human = max((index for index, item in enumerate(messages) if isinstance(item, HumanMessage)), default=-1)
+    current_turn = messages[last_human + 1:]
     sources: list[dict[str, str | int | None]] = []
     table = None
-    for item in messages:
+    sql = ""
+    for item in current_turn:
         if not isinstance(item, ToolMessage):
             continue
         if item.name == "search_knowledge_base":
@@ -67,15 +72,24 @@ def ask(message: str, thread_id: str, company_code: str) -> tuple[str, list[dict
                 raw_page = match.group("page")
                 sources.append({"source": match.group("source"), "page": int(raw_page) if raw_page.isdigit() else None, "content": match.group("content").strip()})
         elif item.name == "query_company_database":
-            table = _table_from_tool(item.content) or table
-    return str(answer), calls, sources, table
+            # Last result wins; an empty result yields None so no table is shown.
+            payload = _tool_payload(item.content)
+            table = _table_from_payload(payload)
+            sql = str((payload or {}).get("sql") or "")
+    return str(answer), calls, sources, table, sql
 
 
-def _table_from_tool(content: object) -> dict | None:
-    """Turn the database tool payload into the optional table shown under the answer."""
+def _tool_payload(content: object) -> dict | None:
     try:
         payload = json.loads(str(content))
     except (TypeError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _table_from_payload(payload: dict | None) -> dict | None:
+    """Turn the database tool payload into the optional table shown under the answer."""
+    if not payload:
         return None
     rows = payload.get("data")
     if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):

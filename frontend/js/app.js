@@ -2,8 +2,25 @@ function escapeHtml(value) {
     return String(value == null ? '—' : value).replace(/[&<>'"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[char]));
 }
 
+// 欢迎态：空白页面居中显示欢迎语，发出第一条消息后切换为对话流
+const WELCOME_HTML = `
+    <div class="welcome" id="welcome">
+        <p>直接输入你的问题即可，例如「近三个月每月海运总重量」。</p>
+    </div>`;
+
+function resetChat() {
+    document.getElementById('chatHistory').innerHTML = WELCOME_HTML;
+    document.getElementById('chatPanel').classList.add('empty');
+    document.querySelectorAll('.asking-item.active').forEach(node => node.classList.remove('active'));
+}
+
 function addMessage(html, type = 'ai') {
     const container = document.getElementById('chatHistory');
+    const panel = document.getElementById('chatPanel');
+    if (panel.classList.contains('empty')) {
+        panel.classList.remove('empty');
+        container.innerHTML = '';
+    }
     const item = document.createElement('div');
     item.className = `chat-message ${type}`;
     item.innerHTML = html;
@@ -27,12 +44,12 @@ function formatHeader(key) {
         .join(' ');
 }
 
-// 判断单元格是否为纯数字（兼容数据库返回的数字或十进制字符串，排除日期/单号等文本）
+// 判断单元格是否为纯数字（兼容数字、普通数字字符串及 0E-7 这类科学计数法字符串，排除日期/单号等文本）
 function isNumericValue(value) {
     if (typeof value === 'number') return Number.isFinite(value);
     if (typeof value === 'string') {
         const trimmed = value.trim();
-        return trimmed !== '' && /^-?\d+(\.\d+)?$/.test(trimmed);
+        return trimmed !== '' && /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(trimmed);
     }
     return false;
 }
@@ -96,24 +113,83 @@ function renderAnswer(parent, result) {
     }
 }
 
+// 历史提问时间显示为 MM-DD HH:mm
+function formatAskingTime(value) {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
+    const pad = number => String(number).padStart(2, '0');
+    return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function renderAskingList(items) {
+    const list = document.getElementById('askingsList');
+    list.innerHTML = '';
+    if (!items.length) {
+        list.innerHTML = '<p class="asking-empty">暂无提问记录</p>';
+        return;
+    }
+    items.forEach(item => {
+        const timeText = formatAskingTime(item.create_date);
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'asking-item';
+        button.dataset.id = String(item.id);
+        button.title = item.question; // 问题过长被省略时，悬停显示全文
+        button.innerHTML = `<span class="asking-question">${escapeHtml(item.question)}</span>`
+            + (timeText ? `<span class="asking-time">${escapeHtml(timeText)}</span>` : '');
+        button.addEventListener('click', () => openAsking(item, button));
+        list.appendChild(button);
+    });
+}
+
+async function loadAskings() {
+    try {
+        const data = await fetchAskings();
+        renderAskingList(data.items || []);
+    } catch (error) {
+        document.getElementById('askingsList').innerHTML = `<p class="asking-empty">${escapeHtml(error.message)}</p>`;
+    }
+}
+
+// 点击左侧历史提问：把问题复制到输入框，客户可在此基础上修改后再提问
+function openAsking(item, button) {
+    document.querySelectorAll('.asking-item.active').forEach(node => node.classList.remove('active'));
+    button.classList.add('active');
+    const input = document.getElementById('userInput');
+    input.value = item.question;
+    input.focus();
+    input.selectionStart = input.selectionEnd = input.value.length;
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     const input = document.getElementById('userInput');
     const send = document.getElementById('sendBtn');
-    const clear = document.getElementById('btnClear');
-    const hasCompany = Boolean(loginCompanyCode());
+    const hasLogin = Boolean(loginCompanyCode() && loginUserName());
 
-    addMessage('直接输入你的问题即可，例如「近三个月每月海运总重量」。');
-    if (!hasCompany) {
-        addMessage('⚠️ 缺少登录公司编码。请由登录系统使用 <code>?c=公司编码</code> 打开本页面后再提问。');
+    document.getElementById('loginInfo').textContent = `${loginCompanyCode() || '—'} / ${loginUserName() || '—'}`;
+
+    resetChat();
+    if (!hasLogin) {
+        addMessage('⚠️ 缺少登录信息。请由登录系统使用 <code>?c=公司编码&u=登录用户</code> 打开本页面后再提问。');
         input.disabled = true;
         send.disabled = true;
+    } else {
+        loadAskings();
+    }
+
+    // 输入框随内容自适应高度
+    function autoSize() {
+        input.style.height = 'auto';
+        input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
     }
 
     async function submit() {
-        if (!hasCompany) return;
+        if (!hasLogin) return;
         const question = input.value.trim();
         if (!question) return;
         input.value = '';
+        autoSize();
         addMessage(escapeHtml(question), 'user');
         const typing = addTyping();
         send.disabled = true;
@@ -121,16 +197,17 @@ document.addEventListener('DOMContentLoaded', () => {
             const result = await sendChat(question);
             typing.remove();
             renderAnswer(addMessage(''), result);
+            loadAskings();
         } catch (error) {
             typing.remove();
             addMessage(`❌ ${escapeHtml(error.message)}`);
         } finally {
-            send.disabled = !hasCompany;
+            send.disabled = !hasLogin;
             input.focus();
         }
     }
 
     send.addEventListener('click', submit);
+    input.addEventListener('input', autoSize);
     input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); submit(); } });
-    clear.addEventListener('click', () => { document.getElementById('chatHistory').innerHTML = ''; });
 });

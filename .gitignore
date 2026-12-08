@@ -8,3 +8,5 @@ __pycache__/
 data/qdrant/
 artifacts/
 2026-[0-9][0-9]-[0-9][0-9]/
+.screenshots/
+.trae-html-share-packages/
