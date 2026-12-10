@@ -13,15 +13,16 @@ from core.graph import ask
 from core.ingestion import SUPPORTED_SUFFIXES, ingest_files
 from core.schemas import (
     COMPANY_CODE_ERROR,
-    USER_ERROR,
     AskingSummaryList,
     ChatRequest,
     ChatResponse,
     IngestResponse,
+    SsoRequest,
+    SsoResponse,
     is_valid_company_code,
-    is_valid_user,
 )
 from core.sql_agent import query_database
+from core.sso import consume_login_token, get_session
 
 
 app = FastAPI(title="LangGraph RAG Assistant", version="1.0.0")
@@ -43,32 +44,45 @@ def health() -> dict[str, str]:
     return {"status": "ok", "vector_database": "Qdrant (local)"}
 
 
-def _validate_login(company_code: str, user: str) -> None:
-    """Login identity is mandatory: both ?c= and ?u= must be present and valid."""
-    if not is_valid_company_code(company_code):
-        raise HTTPException(status_code=400, detail=COMPANY_CODE_ERROR)
-    if not is_valid_user(user):
-        raise HTTPException(status_code=400, detail=USER_ERROR)
+def _resolve_login(request: Request) -> tuple[str, str]:
+    """Identity comes only from a valid session header."""
+    session = request.headers.get("x-session", "").strip()
+    if not session:
+        raise HTTPException(status_code=401, detail="缺少登录会话，请从业务系统打开本页面")
+    identity = get_session(session)
+    if identity is None:
+        raise HTTPException(status_code=401, detail="登录已过期，请从业务系统重新打开本页面")
+    return identity["company_code"], identity["user"]
+
+
+@app.post("/api/sso", response_model=SsoResponse)
+def sso_login(payload: SsoRequest) -> SsoResponse:
+    """Redeem the one-time token created by the ops page and start a session."""
+    identity = consume_login_token(payload.token)
+    if identity is None:
+        raise HTTPException(status_code=401, detail="登录链接无效或已过期，请从业务系统重新打开")
+    return SsoResponse(**identity)
 
 
 @app.post("/api/chat", response_model=ChatResponse)
-def chat(request: ChatRequest) -> ChatResponse:
+def chat(payload: ChatRequest, request: Request) -> ChatResponse:
     """Single customer entry: text in, answer/table/sources out."""
-    answer, calls, sources, table, sql = ask(request.message, request.thread_id, request.company_code)
+    company_code, user = _resolve_login(request)
+    answer, calls, sources, table, sql = ask(payload.message, payload.thread_id, company_code)
     if sql:
         # History is auxiliary; a logging failure must never break the answer.
         try:
-            save_asking(request.message, sql, request.user)
+            save_asking(payload.message, sql, user)
         except Exception:
             pass
     return ChatResponse(answer=answer, table=table, tool_calls=calls, sources=sources)
 
 
 @app.get("/api/askings", response_model=AskingSummaryList)
-def asking_history(company_code: str, user: str) -> AskingSummaryList:
+def asking_history(request: Request) -> AskingSummaryList:
     """The caller's past questions, newest first."""
-    _validate_login(company_code, user)
-    return AskingSummaryList(items=list_askings(user))
+    _, user_code = _resolve_login(request)
+    return AskingSummaryList(items=list_askings(user_code))
 
 
 @app.post("/api/knowledge/ingest", response_model=IngestResponse)
@@ -99,9 +113,10 @@ def ingest_knowledge(files: list[UploadFile] = File(...), company_code: str = Fo
 
 
 @app.post("/api/query")
-def query_tsql(request: ChatRequest) -> dict:
+def query_tsql(payload: ChatRequest, request: Request) -> dict:
     """Natural language → LangGraph function call → read-only T-SQL → table rows."""
-    result = query_database(request.message, request.company_code)
+    company_code, _ = _resolve_login(request)
+    result = query_database(payload.message, company_code)
     if "error" in result:
         # Keep error bodies JSON so the browser can always show a useful error.
         raise HTTPException(status_code=502, detail=result)

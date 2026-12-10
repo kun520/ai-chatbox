@@ -162,16 +162,30 @@ function openAsking(item, button) {
     input.selectionStart = input.selectionEnd = input.value.length;
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
     const input = document.getElementById('userInput');
     const send = document.getElementById('sendBtn');
-    const hasLogin = Boolean(loginCompanyCode() && loginUserName());
 
-    document.getElementById('loginInfo').textContent = `${loginCompanyCode() || '—'} / ${loginUserName() || '—'}`;
+    // 用 货代 页面的一次性令牌换取会话；无论成功与否都把令牌从地址栏移除
+    const token = new URLSearchParams(window.location.search).get('t');
+    let loginError = '';
+    if (token) {
+        try {
+            const data = await exchangeSso(token);
+            writeIdentity({ session: data.session, company: data.company_code, user: data.user, domain: data.domain || '' });
+        } catch (error) {
+            loginError = error.message;
+        }
+        stripUrlParam('t');
+    }
+
+    const identity = currentIdentity();
+    const hasLogin = Boolean(identity && identity.company && identity.user);
+    document.getElementById('loginInfo').textContent = hasLogin ? `${identity.company} / ${identity.user}` : '— / —';
 
     resetChat();
     if (!hasLogin) {
-        addMessage('⚠️ 缺少登录信息。请由登录系统使用 <code>?c=公司编码&u=登录用户</code> 打开本页面后再提问。');
+        addMessage(`⚠️ ${escapeHtml(loginError || '缺少登录信息，请从业务系统打开本页面后再提问。')}`);
         input.disabled = true;
         send.disabled = true;
     } else {

@@ -29,18 +29,21 @@ Copy-Item .env.example .env
 python main.py
 ```
 
-浏览器打开 `http://127.0.0.1:5088/index.html?c=你的公司编码`，Swagger 文档在 `http://127.0.0.1:5088/docs`。
+浏览器打开 `http://127.0.0.1:5088/?t=一次性令牌`，Swagger 文档在 `http://127.0.0.1:5088/docs`。
 
-前端必须从登录系统带 `?c=` 打开；请求体也会携带 `company_code`，服务端据此绑定 SQL 参数。
+登录由业务系统（ops）发起：业务系统向 `gica_ai_sso` 写入一次性令牌，并以 `?t=` 打开聊天页；聊天页调用 `/api/sso` 兑换成 8 小时会话，之后接口只认 `X-Session` 请求头。令牌一次性、默认 120 秒内有效。
 
 ## API
 
 ```powershell
+# 一次性令牌换取会话
+curl.exe -X POST http://127.0.0.1:5088/api/sso -H "Content-Type: application/json" -d "{\"token\":\"业务系统生成的32位令牌\"}"
+
 # 自然语言 → 只读 T-SQL → 执行结果
-curl.exe -X POST http://127.0.0.1:5088/api/query -H "Content-Type: application/json" -d "{\"message\":\"近三个月每月海运总重量\",\"company_code\":\"tp\"}"
+curl.exe -X POST http://127.0.0.1:5088/api/query -H "Content-Type: application/json" -H "X-Session: 上一步返回的session" -d "{\"message\":\"近三个月每月海运总重量\"}"
 
 # 知识库对话（模型自行决定是否 function calling）
-curl.exe -X POST http://127.0.0.1:5088/api/chat -H "Content-Type: application/json" -d "{\"message\":\"员工手册中的年假规则是什么？\",\"company_code\":\"tp\"}"
+curl.exe -X POST http://127.0.0.1:5088/api/chat -H "Content-Type: application/json" -H "X-Session: 上一步返回的session" -d "{\"message\":\"员工手册中的年假规则是什么？\"}"
 
 # 健康检查
 curl.exe http://127.0.0.1:5088/health
@@ -65,3 +68,30 @@ python scripts/finetune_lora.py --model Qwen/Qwen2.5-3B-Instruct --dataset data/
 ## 安全说明
 
 代码不包含任何真实密钥，凭据只放在根目录 `.env`（已被 `.gitignore` 忽略）。`.env.example` 是模板。如果旧版本曾在 `config.py` 中暴露过模型密钥或数据库口令，请立即轮换。
+
+
+## 需要用到的建表sql
+CREATE TABLE gica_ai_askings (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    question VARCHAR(500) NOT NULL,
+    sql_statement VARCHAR(4000) NULL,
+    user_code VARCHAR(40) NULL,
+    create_date DATETIME NOT NULL DEFAULT GETDATE()
+);
+
+CREATE TABLE gica_ai_sso (
+    token CHAR(32) NOT NULL PRIMARY KEY,
+    company_code VARCHAR(40) NOT NULL,
+    user_code VARCHAR(40) NOT NULL,
+    domain VARCHAR(100) NULL,
+    expire_date DATETIME NOT NULL,
+    used_date DATETIME NULL
+);
+
+CREATE TABLE gica_ai_session (
+    token CHAR(48) NOT NULL PRIMARY KEY,
+    company_code VARCHAR(40) NOT NULL,
+    user_code VARCHAR(40) NOT NULL,
+    domain VARCHAR(100) NULL,
+    expire_date DATETIME NOT NULL
+);

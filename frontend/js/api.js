@@ -14,15 +14,49 @@ function getApiBase() {
 
 const API_BASE = getApiBase();
 
-function loginCompanyCode() {
-    const params = new URLSearchParams(window.location.search);
-    return params.get('c') || '';
+const IDENTITY_KEY = 'mce_identity';
+
+// 登录身份：一次性令牌换取后缓存在标签页会话中
+function readIdentity() {
+    try {
+        const raw = sessionStorage.getItem(IDENTITY_KEY);
+        return raw ? JSON.parse(raw) : null;
+    } catch (ignored) {
+        return null;
+    }
 }
 
-// 登录用户（?u=），用于记录提问人
-function loginUserName() {
-    const params = new URLSearchParams(window.location.search);
-    return params.get('u') || '';
+function writeIdentity(identity) {
+    sessionStorage.setItem(IDENTITY_KEY, JSON.stringify(identity));
+}
+
+function clearIdentity() {
+    sessionStorage.removeItem(IDENTITY_KEY);
+}
+
+// 当前登录身份：由一次性令牌换取后缓存在 sessionStorage
+function currentIdentity() {
+    return readIdentity();
+}
+
+// 用 货代 生成的一次性令牌换取会话
+async function exchangeSso(token) {
+    const resp = await fetch(`${API_BASE}/sso`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token })
+    });
+    if (!resp.ok) throw await errorFromResponse(resp);
+    return resp.json();
+}
+
+// 拿到登录信息后把 t 从地址栏抹掉
+function stripUrlParam(name) {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has(name)) return;
+    url.searchParams.delete(name);
+    const search = url.searchParams.toString();
+    history.replaceState({}, '', url.pathname + (search ? `?${search}` : '') + url.hash);
 }
 
 // 每个浏览器标签页一个会话 id，避免多人共享服务端会话记忆
@@ -46,32 +80,36 @@ async function errorFromResponse(resp) {
     return new Error(message);
 }
 
-// 登录信息必须齐全：?c=公司编码 与 u=登录用户
-function requireLogin() {
-    const companyCode = loginCompanyCode();
-    const user = loginUserName();
-    if (!companyCode || !user) {
-        throw new Error('缺少登录信息。请由登录系统使用 ?c=公司编码&u=登录用户 打开本页面。');
+// 登录信息必须齐全：会话已换取
+function requireIdentity() {
+    const identity = currentIdentity();
+    if (!identity) {
+        throw new Error('缺少登录信息，请从业务系统打开本页面。');
     }
-    return { companyCode, user };
+    return identity;
 }
 
 async function requestJson(path, body) {
-    const { companyCode, user } = requireLogin();
+    const identity = requireIdentity();
     const resp = await fetch(`${API_BASE}/${path}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...body, company_code: companyCode, user })
+        headers: { 'Content-Type': 'application/json', 'X-Session': identity.session },
+        body: JSON.stringify(body)
     });
-    if (!resp.ok) throw await errorFromResponse(resp);
+    if (!resp.ok) {
+        if (resp.status === 401) clearIdentity();
+        throw await errorFromResponse(resp);
+    }
     return resp.json();
 }
 
 async function requestGet(path) {
-    const { companyCode, user } = requireLogin();
-    const query = new URLSearchParams({ company_code: companyCode, user });
-    const resp = await fetch(`${API_BASE}/${path}?${query.toString()}`);
-    if (!resp.ok) throw await errorFromResponse(resp);
+    const identity = requireIdentity();
+    const resp = await fetch(`${API_BASE}/${path}`, { headers: { 'X-Session': identity.session } });
+    if (!resp.ok) {
+        if (resp.status === 401) clearIdentity();
+        throw await errorFromResponse(resp);
+    }
     return resp.json();
 }
 
