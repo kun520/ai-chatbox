@@ -37,9 +37,6 @@ class Settings(BaseSettings):
     # Database for the /gica site. Domains whose path starts with /gica use it;
     # every other site keeps using database_url.
     database_url_gica: str | None = None
-    # Shared database for gica_ai_sso / gica_ai_session / gica_ai_askings
-    # (usually master or a dedicated database). Blank falls back to database_url.
-    ai_database_url: str | None = None
     sql_query_limit: int = 100
     app_host: str = "127.0.0.1"
     app_port: int = 5088

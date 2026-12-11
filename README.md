@@ -40,13 +40,11 @@ python main.py
 ```text
 DATABASE_URL=mssql+pyodbc://.../logisoft?...        # 默认站点业务库
 DATABASE_URL_GICA=mssql+pyodbc://.../logisoft_gica?...  # /gica 站点业务库
-AI_DATABASE_URL=mssql+pyodbc://.../master?...       # 可选：登录/会话/提问历史统一库
 ```
 
 - 业务查询按 `gica_ai_sso.domain` 选择：路径以 `/gica` 开头 → `DATABASE_URL_GICA`，其余（IP 或域名）→ `DATABASE_URL`。
 - `gica_ai_sso`（一次性令牌）和 `gica_ai_askings`（提问历史）按 domain 写在对应业务库，两个业务库都要建这两张表。
-- 登录会话 `gica_ai_session` 统一使用 `AI_DATABASE_URL`（留空则用 `DATABASE_URL`）。
-- 不建议在 `master` 建用户表（系统库，备份/恢复与权限管理不便）；有条件时用独立库（如 `gica_ai`）。
+- 登录会话 `gica_ai_session` 固定在 `DATABASE_URL`（默认库）。
 
 ## API
 

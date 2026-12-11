@@ -1,7 +1,22 @@
 from __future__ import annotations
 
 import tempfile
+import warnings
 from pathlib import Path
+
+# langgraph creates langchain_core's Reviver at import time, which warns about a
+# future default change we cannot influence. Heavy imports (torch et al.) reset
+# the warnings filters, so hook showwarning instead of filterwarnings.
+_showwarning = warnings.showwarning
+
+
+def _quiet_showwarning(message, category, filename, lineno, file=None, line=None):
+    if "allowed_objects" in str(message):
+        return
+    _showwarning(message, category, filename, lineno, file, line)
+
+
+warnings.showwarning = _quiet_showwarning
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware

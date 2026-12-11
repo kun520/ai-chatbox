@@ -5,8 +5,7 @@ chat page redeems it exactly once through /api/sso and receives a session token
 for later calls. Identity never travels in a readable form.
 
 Tokens live in each site's business database (gica_ai_sso), so redemption looks
-them up in every configured database. Sessions live in one shared database
-(AI_DATABASE_URL, falling back to DATABASE_URL).
+them up in every configured database. Sessions live in the default database.
 """
 from __future__ import annotations
 
@@ -14,7 +13,7 @@ import secrets
 
 from sqlalchemy import Connection, text
 
-from core.db import candidate_database_urls, engine_ai, engine_by_url
+from core.db import candidate_database_urls, engine_by_url, engine_for
 
 SSO_TABLE = "gica_ai_sso"
 SESSION_TABLE = "gica_ai_session"
@@ -26,15 +25,14 @@ def _cleanup_sessions(connection: Connection) -> None:
 
 
 def _cleanup_tokens(connection: Connection) -> None:
-    """Drop tokens that expired more than an hour ago; runs once per login."""
-    connection.execute(text(f"DELETE FROM {SSO_TABLE} WHERE expire_date < DATEADD(hour, -1, GETDATE())"))
+    """Drop expired tokens; redemption already rejects them, so they are dead rows."""
+    connection.execute(text(f"DELETE FROM {SSO_TABLE} WHERE expire_date < GETDATE()"))
 
 
 def _redeem(url: str, token: str) -> dict[str, str] | None:
     """Try to consume the token in one business database."""
     try:
         with engine_by_url(url).begin() as connection:
-            _cleanup_tokens(connection)
             row = connection.execute(
                 text(
                     f"""
@@ -46,6 +44,9 @@ def _redeem(url: str, token: str) -> dict[str, str] | None:
                 ),
                 {"token": token},
             ).mappings().first()
+            if row is not None:
+                # Only the site that owns this token needs its history pruned.
+                _cleanup_tokens(connection)
     except Exception:
         # Missing table or unreachable database: this site simply does not match.
         return None
@@ -64,7 +65,7 @@ def consume_login_token(token: str) -> dict[str, str] | None:
     if identity is None:
         return None
     session = secrets.token_hex(24)
-    with engine_ai().begin() as connection:
+    with engine_for(None).begin() as connection:
         _cleanup_sessions(connection)
         connection.execute(
             text(
@@ -85,7 +86,7 @@ def consume_login_token(token: str) -> dict[str, str] | None:
 
 def get_session(session: str) -> dict[str, str] | None:
     """Return the identity bound to a session token, or None when missing/expired."""
-    with engine_ai().connect() as connection:
+    with engine_for(None).connect() as connection:
         row = connection.execute(
             text(
                 f"SELECT TOP 1 company_code, user_code, domain FROM {SESSION_TABLE} "
