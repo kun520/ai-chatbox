@@ -13,9 +13,10 @@ from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode, tools_condition
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
 from config import settings
+from core.db import engine_for
 from core.vector_store import similarity_search
 
 BLOCKED_TOKENS = re.compile(r"\b(insert|update|delete|merge|drop|alter|create|truncate|exec(?:ute)?|grant|revoke|deny|backup|restore|into|openrowset)\b", re.IGNORECASE)
@@ -187,12 +188,10 @@ def validate_tsql(sql: str) -> str:
     return normalized
 
 
-def execute_tsql(sql: str, company_code: str, *, filters: dict[str, list[str]] = DEFAULT_FILTERS) -> dict[str, Any]:
+def execute_tsql(sql: str, company_code: str, *, filters: dict[str, list[str]] = DEFAULT_FILTERS, domain: str | None = None) -> dict[str, Any]:
     safe_sql = apply_default_filters(validate_tsql(sql), filters)
-    if not settings.database_url:
-        raise ValueError("未配置 DATABASE_URL，无法连接 SQL Server")
     limit = _row_limit()
-    engine = create_engine(settings.database_url, pool_pre_ping=True)
+    engine = engine_for(domain)
     with engine.connect() as connection:
         # company_code is supplied by the authenticated caller, never by the LLM.
         result = connection.execute(text(safe_sql), {"company_code": company_code})
@@ -225,12 +224,12 @@ class SqlState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
 
 
-def build_graph(company_code: str):
+def build_graph(company_code: str, domain: str | None = None):
     @tool
     def run_readonly_tsql(sql: str) -> str:
         """执行一条只读 SQL Server T-SQL。SQL 必须使用 :company_code 参数限制当前登录公司。"""
         try:
-            return json.dumps(execute_tsql(sql, company_code), ensure_ascii=False, default=_json_default)
+            return json.dumps(execute_tsql(sql, company_code, domain=domain), ensure_ascii=False, default=_json_default)
         except Exception as exc:
             return json.dumps({"error": str(exc), "sql": sql}, ensure_ascii=False)
 
@@ -249,16 +248,16 @@ def build_graph(company_code: str):
     return graph.compile()
 
 
-def query_database(question: str, company_code: str) -> dict[str, Any]:
+def query_database(question: str, company_code: str, domain: str | None = None) -> dict[str, Any]:
     match = OPEN_DOC_PATTERN.search(question)
     if match:
         try:
-            payload = execute_tsql(build_open_document_sql(match.group(1)), company_code, filters=OPEN_DOCUMENT_FILTERS)
+            payload = execute_tsql(build_open_document_sql(match.group(1)), company_code, filters=OPEN_DOCUMENT_FILTERS, domain=domain)
         except Exception as exc:
             return {"error": str(exc)}
         return {"data": payload["rows"], "sql": payload["sql"], "meta": {"total": len(payload["rows"]), "truncated": payload["truncated"]}}
     try:
-        result = build_graph(company_code).invoke({"messages": [HumanMessage(content=question)]})
+        result = build_graph(company_code, domain).invoke({"messages": [HumanMessage(content=question)]})
     except Exception as exc:
         return {
             "error": "无法连接模型服务，未生成或执行 SQL。请检查 OPENAI_BASE_URL、OPENAI_API_KEY，以及代理/防火墙网络设置。",

@@ -28,9 +28,9 @@ _CHECKPOINTER = MemorySaver()
 
 
 @lru_cache(maxsize=128)
-def build_graph(company_code: str):
-    """Compile one graph per company so every tool is bound to that company."""
-    tools = build_tools(company_code)
+def build_graph(company_code: str, domain: str | None = None):
+    """Compile one graph per company/site so every tool is bound to both."""
+    tools = build_tools(company_code, domain)
 
     def call_model(state: AgentState) -> dict[str, list[AIMessage]]:
         messages = state["messages"]
@@ -48,11 +48,11 @@ def build_graph(company_code: str):
     return workflow.compile(checkpointer=_CHECKPOINTER)
 
 
-def ask(message: str, thread_id: str, company_code: str) -> tuple[str, list[dict], list[dict[str, str | int | None]], dict | None, str]:
-    # Conversation memory is keyed by company as well as thread_id so two companies
-    # reusing the same browser thread_id never share history.
-    scoped_thread_id = f"{company_code}:{thread_id}"
-    result = build_graph(company_code).invoke({"messages": [HumanMessage(content=message)]}, config={"configurable": {"thread_id": scoped_thread_id}})
+def ask(message: str, thread_id: str, company_code: str, domain: str | None = None) -> tuple[str, list[dict], list[dict[str, str | int | None]], dict | None, str]:
+    # Conversation memory is keyed by site, company as well as thread_id so two
+    # sites or companies reusing the same browser thread_id never share history.
+    scoped_thread_id = f"{domain or ''}:{company_code}:{thread_id}"
+    result = build_graph(company_code, domain).invoke({"messages": [HumanMessage(content=message)]}, config={"configurable": {"thread_id": scoped_thread_id}})
     messages = result["messages"]
     answer = next((item.content for item in reversed(messages) if isinstance(item, AIMessage) and item.content), "未生成回答。")
     calls = [call for item in messages if isinstance(item, AIMessage) for call in (item.tool_calls or [])]

@@ -44,7 +44,7 @@ def health() -> dict[str, str]:
     return {"status": "ok", "vector_database": "Qdrant (local)"}
 
 
-def _resolve_login(request: Request) -> tuple[str, str]:
+def _resolve_login(request: Request) -> dict[str, str]:
     """Identity comes only from a valid session header."""
     session = request.headers.get("x-session", "").strip()
     if not session:
@@ -52,7 +52,7 @@ def _resolve_login(request: Request) -> tuple[str, str]:
     identity = get_session(session)
     if identity is None:
         raise HTTPException(status_code=401, detail="登录已过期，请从业务系统重新打开本页面")
-    return identity["company_code"], identity["user"]
+    return identity
 
 
 @app.post("/api/sso", response_model=SsoResponse)
@@ -67,12 +67,13 @@ def sso_login(payload: SsoRequest) -> SsoResponse:
 @app.post("/api/chat", response_model=ChatResponse)
 def chat(payload: ChatRequest, request: Request) -> ChatResponse:
     """Single customer entry: text in, answer/table/sources out."""
-    company_code, user = _resolve_login(request)
-    answer, calls, sources, table, sql = ask(payload.message, payload.thread_id, company_code)
+    identity = _resolve_login(request)
+    company_code, user, domain = identity["company_code"], identity["user"], identity["domain"]
+    answer, calls, sources, table, sql = ask(payload.message, payload.thread_id, company_code, domain)
     if sql:
         # History is auxiliary; a logging failure must never break the answer.
         try:
-            save_asking(payload.message, sql, user)
+            save_asking(payload.message, sql, user, domain)
         except Exception:
             pass
     return ChatResponse(answer=answer, table=table, tool_calls=calls, sources=sources)
@@ -80,9 +81,9 @@ def chat(payload: ChatRequest, request: Request) -> ChatResponse:
 
 @app.get("/api/askings", response_model=AskingSummaryList)
 def asking_history(request: Request) -> AskingSummaryList:
-    """The caller's past questions, newest first."""
-    _, user_code = _resolve_login(request)
-    return AskingSummaryList(items=list_askings(user_code))
+    """The caller's past questions in the current site, newest first."""
+    identity = _resolve_login(request)
+    return AskingSummaryList(items=list_askings(identity["user"], identity["domain"]))
 
 
 @app.post("/api/knowledge/ingest", response_model=IngestResponse)
@@ -115,8 +116,8 @@ def ingest_knowledge(files: list[UploadFile] = File(...), company_code: str = Fo
 @app.post("/api/query")
 def query_tsql(payload: ChatRequest, request: Request) -> dict:
     """Natural language → LangGraph function call → read-only T-SQL → table rows."""
-    company_code, _ = _resolve_login(request)
-    result = query_database(payload.message, company_code)
+    identity = _resolve_login(request)
+    result = query_database(payload.message, identity["company_code"], identity["domain"])
     if "error" in result:
         # Keep error bodies JSON so the browser can always show a useful error.
         raise HTTPException(status_code=502, detail=result)

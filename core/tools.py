@@ -42,11 +42,12 @@ def calculate(expression: str) -> str:
         return f"计算失败: {exc}"
 
 
-def build_tools(company_code: str) -> list:
-    """Build the chat tool set bound to the caller's server-side company code.
+def build_tools(company_code: str, domain: str | None = None) -> list:
+    """Build the chat tool set bound to the caller's server-side company and site.
 
     The company code is captured here, never accepted as a tool argument, so the
-    model cannot request data for another company.
+    model cannot request data for another company. The site root selects which
+    database the business queries run against.
     """
 
     @tool
@@ -60,7 +61,7 @@ def build_tools(company_code: str) -> list:
     @tool
     def query_company_database(question: str) -> str:
         """查询公司业务数据库并返回只读结果。适用于票数、金额、重量、体积、日期范围、按单号查看明细等需要实时数据的问题。返回 JSON：{sql, data, meta} 或 {error}。"""
-        result = query_database(question, company_code)
+        result = query_database(question, company_code, domain)
         return json.dumps(result, ensure_ascii=False, default=str)
 
     return [search_knowledge_base, query_company_database, get_current_time, calculate]
