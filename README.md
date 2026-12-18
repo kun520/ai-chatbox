@@ -64,9 +64,11 @@ curl.exe http://127.0.0.1:5088/health
 
 ## 已固化的业务规则
 
-- 公司隔离：所有 `ocean_job`、`air_job`、`invoice` 查询必须含 `create_company = :company_code`。
-- 金额排行：海运单金额必须 `JOIN invoice`（`invoice.job_no = ocean_job.job_no`），按 `SUM(invoice.home_amount)` 聚合排序。
-- 打开单据：`打开/查看 <单号>` 使用三表 `UNION ALL` 模板，按海运（`job_no/hbl_no/mbl_no/container_no/booking_no`）、空运（`hawb_no/mawb_no`）、发票（`invoice_no/apply_invoice_no`）匹配，每个分支 `TOP 20`，`type` 分别为 `SEA`/`AIR`/`INV`。
+- 公司隔离：所有 `job_status_dates`、`invoice` 查询必须含 `create_company = :company_code`（`ocean_job`、`air_job` 已停用）。
+- 货量与金额统计：票数、货量、收入、成本、利润统一查 `job_status_dates`；子单/主单都保留，票数与货量用条件聚合只累计子单 `CASE WHEN dates_job_type IN ('01BOOK','HAWB')`（主单按 0），收入/成本/利润直接累计全部行。
+- 默认条件：服务端只在 SQL 的 WHERE 没描述该维度时追加 `ISNULL(jsd_status,'') <> '04CAN'`、`job_type IN ('OE','OI','AE','AI')`；问题指明海运/空运/出口/进口时由模型自己写 `job_type` 条件，服务端不再追加默认 `job_type`。
+- 金额口径：收入 = `SUM(ISNULL(inv_other_charge_inc,0) + ISNULL(total_other_charge_inc,0))`，成本 = `SUM(ISNULL(inv_freight_cost,0) + ISNULL(inv_other_charge_cost,0))`，利润 = `SUM(total_profit)`；箱量取 `teu`，KG/CBM 分别取 `lcl_kg+con_kg+other_kg`、`lcl_cbm+con_cbm+other_cbm`（各字段加 ISNULL）。
+- 打开单据：`打开/查看 <单号>` 按指定表查询——点名发票只查 `invoice`（`invoice_no`）；点名海运/空运只查 `job_status_dates`（`job_no/house_no/master_no`），查不到直接回答“没查到 <单号> 对应的数据”，不再回退发票；未指定时先查 `job_status_dates`，无结果再查 `invoice`；不再使用 `UNION ALL`。
 
 ## LoRA 微调
 

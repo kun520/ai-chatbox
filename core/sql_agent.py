@@ -20,20 +20,31 @@ from core.db import engine_for
 from core.vector_store import similarity_search
 
 BLOCKED_TOKENS = re.compile(r"\b(insert|update|delete|merge|drop|alter|create|truncate|exec(?:ute)?|grant|revoke|deny|backup|restore|into|openrowset)\b", re.IGNORECASE)
-OPEN_DOC_PATTERN = re.compile(r"(?:打开|查看|open)\s*[:：]?\s*([A-Za-z0-9][A-Za-z0-9_./-]*)", re.IGNORECASE)
-BUSINESS_TABLES = {"ocean_job", "air_job", "invoice"}
+# 打开单号：允许在动词和单号之间出现“发票/海运单/空运单”等限定词。
+OPEN_DOC_PATTERN = re.compile(
+    r"(?:打开|查看|open)\s*(?:发票号|海运单号|空运单号|发票|invoice|inv|海运单|空运单|海运|空运|作业单|单号|单据|单|ocean|sea|air)?\s*[:：]?\s*([A-Za-z0-9][A-Za-z0-9_./-]*)",
+    re.IGNORECASE,
+)
+# 打开单号时，问题里点名发票就只查 invoice，点名海运/空运就只查 job_status_dates。
+INVOICE_DOC_HINTS = re.compile(r"发票|invoice|inv", re.IGNORECASE)
+JOB_DOC_HINTS = re.compile(r"海运|空运|ocean|sea|air", re.IGNORECASE)
+# ocean_job / air_job 已停用，仅保留在公司隔离校验中，防止模型误用这两张表时绕过公司限制。
+BUSINESS_TABLES = {"ocean_job", "air_job", "invoice", "job_status_dates"}
 COMPANY_PARAM = "company_code"
-# Default business filters appended server-side to every reviewed business table.
-DEFAULT_FILTERS = {
-    "ocean_job": ["status <> '04CAN'", "job_type = '01BOOK'"],
-    "air_job": ["status <> '04CAN'", "job_type = 'HAWB'"],
-    "invoice": ["status <> 'VOID'"],
+# 默认业务过滤：(受约束字段, 规则)。只有本层 WHERE 还没约束该字段（即问题里没描述该维度）时才追加。
+# 规则中的 {alias} 占位符会被替换为表别名，用于 ISNULL 这类无法直接加别名前缀的写法。
+DEFAULT_FILTERS: dict[str, list[tuple[str, str]]] = {
+    "job_status_dates": [
+        # jsd_status 大量为 NULL，NULL 视为有效单，只有明确 04CAN 才是取消单。
+        ("jsd_status", "ISNULL({alias}.jsd_status, '') <> '04CAN'"),
+        ("job_type", "job_type IN ('OE', 'OI', 'AE', 'AI')"),
+    ],
+    "invoice": [("status", "status <> 'VOID'")],
 }
-# Document lookup only excludes cancelled jobs; job_type is not restricted.
-OPEN_DOCUMENT_FILTERS = {
-    "ocean_job": ["status <> '04CAN'"],
-    "air_job": ["status <> '04CAN'"],
-    "invoice": ["status <> 'VOID'"],
+# 打开单号只排除取消单与作废发票，不限制 job_type。
+OPEN_DOCUMENT_FILTERS: dict[str, list[tuple[str, str]]] = {
+    "job_status_dates": [("jsd_status", "ISNULL({alias}.jsd_status, '') <> '04CAN'")],
+    "invoice": [("status", "status <> 'VOID'")],
 }
 
 
@@ -114,9 +125,26 @@ def _direct_tables(select: exp.Select) -> list[exp.Table]:
     return tables
 
 
-def apply_default_filters(sql: str, filters: dict[str, list[str]] = DEFAULT_FILTERS) -> str:
+def _where_columns(select: exp.Select, alias: str) -> set[str]:
+    """本层 WHERE 已约束的字段名，忽略嵌套子查询与其他别名的同名字段。"""
+    where = select.args.get("where")
+    if where is None:
+        return set()
+    names: set[str] = set()
+    for column in where.find_all(exp.Column):
+        if column.find_ancestor(exp.Select) is not select:
+            continue
+        if column.table and column.table.lower() != alias.lower():
+            continue
+        names.add(column.name.lower())
+    return names
+
+
+def apply_default_filters(sql: str, filters: dict[str, list[tuple[str, str]]] = DEFAULT_FILTERS) -> str:
     """Append the default business filters to every scope that reads a business table.
 
+    默认条件只在问题没有描述该维度时生效：本层 WHERE 已经约束了同一字段
+    （例如“海运货量”会自带 job_type IN ('OE','OI')）就不再追加默认条件。
     Cancelled/void rows must never leak into statistics, so the conditions are
     injected on the AST instead of relying on the prompt alone. Columns are
     qualified with the table alias to stay unambiguous in joins.
@@ -130,7 +158,12 @@ def apply_default_filters(sql: str, filters: dict[str, list[str]] = DEFAULT_FILT
             if not rules:
                 continue
             alias = table.alias_or_name
-            conditions.extend(exp.condition(f"{alias}.{rule}", dialect="tsql") for rule in rules)
+            described = _where_columns(select, alias)
+            for column, rule in rules:
+                if column in described:
+                    continue
+                text_rule = rule.format(alias=alias) if "{alias}" in rule else f"{alias}.{rule}"
+                conditions.append(exp.condition(text_rule, dialect="tsql"))
         if not conditions:
             continue
         injected = True
@@ -167,7 +200,7 @@ def _validate_company_isolation(expression: exp.Expression) -> None:
             # company condition cannot be reused to cover a joined business table.
             covered = all(table.alias_or_name.lower() in aliases for table in business)
         if not covered:
-            raise ValueError("SQL 必须在每个查询 ocean_job/air_job/invoice 的 WHERE 中以 create_company = :company_code 限制当前登录公司")
+            raise ValueError("SQL 必须在每个查询 job_status_dates/invoice 等业务表的 WHERE 中以 create_company = :company_code 限制当前登录公司")
     if checked_scopes == 0:
         raise ValueError("SQL 必须包含 create_company = :company_code，以限制为当前登录公司")
 
@@ -188,7 +221,7 @@ def validate_tsql(sql: str) -> str:
     return normalized
 
 
-def execute_tsql(sql: str, company_code: str, *, filters: dict[str, list[str]] = DEFAULT_FILTERS, domain: str | None = None) -> dict[str, Any]:
+def execute_tsql(sql: str, company_code: str, *, filters: dict[str, list[tuple[str, str]]] = DEFAULT_FILTERS, domain: str | None = None) -> dict[str, Any]:
     safe_sql = apply_default_filters(validate_tsql(sql), filters)
     limit = _row_limit()
     engine = engine_for(domain)
@@ -200,17 +233,18 @@ def execute_tsql(sql: str, company_code: str, *, filters: dict[str, list[str]] =
     return {"sql": safe_sql, "columns": columns, "rows": rows, "truncated": len(rows) == limit}
 
 
-def build_open_document_sql(doc_no: str) -> str:
-    """Fixed UNION ALL template used to open a document across ocean/air/invoice."""
+def build_job_document_sql(doc_no: str) -> str:
+    """打开单号第一步：按作业单号/子单号/主单号查 job_status_dates。"""
     doc = doc_no.replace("'", "''")
-    return f"""SELECT TOP 20 '' AS invoice_no, '' AS invoice_or_cost, export_import, job_no, job_type, hbl_no, mbl_no, 'SEA' AS 'type' FROM ocean_job
-WHERE create_company = :company_code AND (job_no = '{doc}' OR hbl_no = '{doc}' OR mbl_no = '{doc}' OR container_no = '{doc}' OR booking_no = '{doc}')
-UNION ALL
-SELECT TOP 20 '' AS invoice_no, '' AS invoice_or_cost, export_import, job_no, job_type, hawb_no AS 'hbl_no', mawb_no AS 'mbl_no', 'AIR' AS 'type' FROM air_job
-WHERE create_company = :company_code AND (job_no = '{doc}' OR hawb_no = '{doc}' OR mawb_no = '{doc}')
-UNION ALL
-SELECT TOP 20 invoice_no, invoice_or_cost, invoice_category AS 'export_import', job_no, invoice_or_cost AS 'job_type', house_no AS 'hbl_no', master_no AS 'mbl_no', 'INV' AS 'type' FROM invoice
-WHERE create_company = :company_code AND (invoice_no = '{doc}' OR apply_invoice_no = '{doc}')"""
+    return f"""SELECT TOP 20 '' AS invoice_no, '' AS invoice_or_cost, '' AS export_import, job_no, job_type, house_no AS 'hbl_no', master_no AS 'mbl_no', 'JOB' AS 'type' FROM job_status_dates
+WHERE create_company = :company_code AND (job_no = '{doc}' OR house_no = '{doc}' OR master_no = '{doc}')"""
+
+
+def build_invoice_document_sql(doc_no: str) -> str:
+    """打开单号第二步：作业单没命中时，按发票号查 invoice。"""
+    doc = doc_no.replace("'", "''")
+    return f"""SELECT TOP 20 invoice_no, invoice_or_cost, invoice_category AS 'export_import', job_no, invoice_or_cost AS 'job_type', house_no AS 'hbl_no', master_no AS 'mbl_no', 'INV' AS 'type' FROM invoice
+WHERE create_company = :company_code AND invoice_no = '{doc}'"""
 
 
 def _json_default(value: object) -> object:
@@ -235,7 +269,7 @@ def build_graph(company_code: str, domain: str | None = None):
 
     def call_model(state: SqlState) -> dict[str, list[AIMessage]]:
         question = next((str(item.content) for item in reversed(state["messages"]) if isinstance(item, HumanMessage)), "")
-        prompt = f"""你是 SQL Server 数据分析助手。当前登录公司编码是 {company_code!r}。根据以下数据库结构生成一条安全、准确的 T-SQL，并且必须调用 run_readonly_tsql 执行它。所有 ocean_job、air_job、invoice 查询必须在 WHERE/JOIN 条件中使用 `create_company = :company_code`；该参数由服务端绑定，禁止写入实际公司编码。禁止解释或编造结果。明细查询用 TOP {_row_limit()} 且不要 SELECT *。当用户问“金额”或“总金额”且对象是海运单时，必须 `JOIN invoice`（`invoice.job_no = ocean_job.job_no`），并按 `SUM(invoice.home_amount)` 聚合/排序；同时为 ocean_job 与 invoice 都加当前公司的 create_company 条件。\n\n默认过滤条件由服务端自动追加，无需在 SQL 中重复编写：ocean_job 自动限定 `[status] <> '04CAN' AND job_type = '01BOOK'`；air_job 自动限定 `[status] <> '04CAN' AND job_type = 'HAWB'`；invoice 自动限定 `[status] <> 'VOID'`。\n\n金额口径：收入为 `invoice_or_cost IN ('INV','DN')` 的发票；成本为 `invoice_or_cost IN ('CN','PAY')` 的发票；利润 = 收入 - 成本。问收入、成本或利润时，必须在 invoice 上按 invoice_or_cost 区分，并用条件聚合同时给出收入、成本与利润，例如 `SUM(CASE WHEN invoice_or_cost IN ('INV','DN') THEN home_amount ELSE 0 END) AS income`、`SUM(CASE WHEN invoice_or_cost IN ('CN','PAY') THEN home_amount ELSE 0 END) AS cost`；禁止把收入与成本混在一起直接求和。\n\n当用户要求“打开/查看 <单号>”（例如“打开 APH13080037”）时，必须使用下面的 UNION ALL 模板，将用户提供的单号填入 <DOC>（写成 SQL 字符串字面量，不要使用参数或变量），三个分支的 create_company 都用 :company_code，固定 TOP 20，不允许省略分支、字段或搜索条件：\nSELECT TOP 20 '' AS invoice_no, '' AS invoice_or_cost, export_import, job_no, job_type, hbl_no, mbl_no, 'SEA' AS 'type' FROM ocean_job WHERE create_company = :company_code AND (job_no = '<DOC>' OR hbl_no = '<DOC>' OR mbl_no = '<DOC>' OR container_no = '<DOC>' OR booking_no = '<DOC>')\nUNION ALL\nSELECT TOP 20 '' AS invoice_no, '' AS invoice_or_cost, export_import, job_no, job_type, hawb_no AS 'hbl_no', mawb_no AS 'mbl_no', 'AIR' AS 'type' FROM air_job WHERE create_company = :company_code AND (job_no = '<DOC>' OR hawb_no = '<DOC>' OR mawb_no = '<DOC>')\nUNION ALL\nSELECT TOP 20 invoice_no, invoice_or_cost, invoice_category AS 'export_import', job_no, invoice_or_cost AS 'job_type', house_no AS 'hbl_no', master_no AS 'mbl_no', 'INV' AS 'type' FROM invoice WHERE create_company = :company_code AND (invoice_no = '<DOC>' OR apply_invoice_no = '<DOC>')\n\n工具返回执行结果后，只简短确认，绝不能再次调用工具。\n\n数据库结构：\n{schema_context(question)}"""
+        prompt = f"""你是 SQL Server 数据分析助手。当前登录公司编码是 {company_code!r}。根据以下数据库结构生成一条安全、准确的 T-SQL，并且必须调用 run_readonly_tsql 执行它。所有 job_status_dates、invoice 查询必须在 WHERE/JOIN 条件中使用 `create_company = :company_code`；该参数由服务端绑定，禁止写入实际公司编码。禁止解释或编造结果。明细查询用 TOP {_row_limit()} 且不要 SELECT *。ocean_job、air_job 已停用，任何问题都不要查这两张表。\n\n服务端的默认条件只在 SQL 的 WHERE 还没描述该维度时才追加：job_status_dates 追加 `ISNULL(jsd_status,'') <> '04CAN'` 与 `job_type IN ('OE','OI','AE','AI')`，invoice 追加 `[status] <> 'VOID'`。问题里指明了方向时必须自己写 job_type 条件，此时服务端不再追加默认 job_type：海运 `job_type IN ('OE','OI')`、空运 `job_type IN ('AE','AI')`、出口 `job_type IN ('OE','AE')`、进口 `job_type IN ('OI','AI')`；同理问题涉及取消/状态时自行写 jsd_status 条件。\n\n统计票数、货量、收入、成本、利润时，一律查询 job_status_dates，不要再查 ocean_job / air_job。字段口径：日期 `job_date`；job_type 为 OE/OI/AE/AI；柜型列 `container_20`、`container_40`、`container_40hq`、`container_45`、`container_other`；箱量列 `teu`；服务方式 `job_service_type`（FCL/LCL/CON）；KG 列 `lcl_kg`、`con_kg`、`other_kg`；CBM 列 `lcl_cbm`、`con_cbm`、`other_cbm`；柜号 `jsd_container_no`、`jsd_seal_no`、`jsd_container_type`；收入列 `inv_other_charge_inc + total_other_charge_inc`；成本列 `inv_freight_cost + inv_other_charge_cost`；利润列 `total_profit`；代理 `switch_overseas_agent_code`、`switch_overseas_agent_details`；发货人 `shipper_code`、`shipper_name`；收货人 `consignee_code`、`consingee_name`（表内字段名就是 consingee_name）；ETD/ETA `etd_date`、`eta_date`；POL `jsd_pol_code`、`jsd_pol_name`；POD `jsd_pod_code`、`jsd_pod_name`；业务员 `jsd_salesman`。\n\n子单和主单都要出现在统计里：`dates_job_type` 为 '01BOOK'、'HAWB' 是子单，'08VES'、'MAWB' 是主单；除问题明确要求只看某类单据外，不要在 WHERE 里加 `dates_job_type` 条件。货量记录在子单上，所以票数和货量类指标（票数、柜型、箱量/teu、KG、CBM）必须用条件聚合只累计子单，主单行无论有没有值都按 0：票数 `COUNT(CASE WHEN dates_job_type IN ('01BOOK','HAWB') THEN 1 END)`，柜型 `SUM(CASE WHEN dates_job_type IN ('01BOOK','HAWB') THEN container_20 ELSE 0 END)`，箱量 `SUM(CASE WHEN dates_job_type IN ('01BOOK','HAWB') THEN teu ELSE 0 END)`，KG `SUM(CASE WHEN dates_job_type IN ('01BOOK','HAWB') THEN ISNULL(lcl_kg,0) + ISNULL(con_kg,0) + ISNULL(other_kg,0) ELSE 0 END)`，CBM 同理。费用在子单和主单上都有，所以收入、成本、利润直接累计全部行，不加 dates_job_type 条件：收入 `SUM(ISNULL(inv_other_charge_inc,0) + ISNULL(total_other_charge_inc,0))`，成本 `SUM(ISNULL(inv_freight_cost,0) + ISNULL(inv_other_charge_cost,0))`，利润 `SUM(total_profit)`。\n\n当用户要求“打开/查看 <单号>”时，把单号写成 SQL 字符串字面量，不要用 UNION ALL：问题指明发票（例如“打开发票 X”“查看发票号 X”）时只查 invoice（`WHERE create_company = :company_code AND invoice_no = '<DOC>'`）；指明海运/空运时只查 job_status_dates（`WHERE create_company = :company_code AND (job_no = '<DOC>' OR house_no = '<DOC>' OR master_no = '<DOC>')`），查不到就直接回答“没查到 <DOC> 对应的数据”，不要再查 invoice；没有指明时先查 job_status_dates，没有结果再查 invoice。两者都没有结果才回答“没查到 <DOC> 对应的数据”。\n\n工具返回执行结果后，只简短确认，绝不能再次调用工具。\n\n数据库结构：\n{schema_context(question)}"""
         model = ChatOpenAI(model=settings.chat_model, api_key=settings.openai_api_key, base_url=settings.openai_base_url, temperature=0).bind_tools([run_readonly_tsql])
         return {"messages": [model.invoke([SystemMessage(content=prompt), *state["messages"]])]}
 
@@ -251,11 +285,29 @@ def build_graph(company_code: str, domain: str | None = None):
 def query_database(question: str, company_code: str, domain: str | None = None) -> dict[str, Any]:
     match = OPEN_DOC_PATTERN.search(question)
     if match:
-        try:
-            payload = execute_tsql(build_open_document_sql(match.group(1)), company_code, filters=OPEN_DOCUMENT_FILTERS, domain=domain)
-        except Exception as exc:
-            return {"error": str(exc)}
-        return {"data": payload["rows"], "sql": payload["sql"], "meta": {"total": len(payload["rows"]), "truncated": payload["truncated"]}}
+        doc_no = match.group(1)
+        payload: dict[str, Any] | None = None
+        # 点名发票只查 invoice；点名海运/空运只查 job_status_dates，不再回退发票；
+        # 没指定时先查作业单，查不到再查发票，两步都没有结果才算没查到。
+        if INVOICE_DOC_HINTS.search(question):
+            builders = (build_invoice_document_sql,)
+        elif JOB_DOC_HINTS.search(question):
+            builders = (build_job_document_sql,)
+        else:
+            builders = (build_job_document_sql, build_invoice_document_sql)
+        for builder in builders:
+            try:
+                payload = execute_tsql(builder(doc_no), company_code, filters=OPEN_DOCUMENT_FILTERS, domain=domain)
+            except Exception as exc:
+                return {"error": str(exc)}
+            if payload["rows"]:
+                return {"data": payload["rows"], "sql": payload["sql"], "meta": {"total": len(payload["rows"]), "truncated": payload["truncated"]}}
+        return {
+            "data": [],
+            "sql": payload["sql"] if payload else "",
+            "meta": {"total": 0, "truncated": False},
+            "message": f"没查到 {doc_no} 对应的数据",
+        }
     try:
         result = build_graph(company_code, domain).invoke({"messages": [HumanMessage(content=question)]})
     except Exception as exc:
