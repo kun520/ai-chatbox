@@ -202,7 +202,6 @@ body {
     font-size: 14px;
     line-height: 1.7;
     color: #94a3b8;
-    max-width: 480px;
 }
 
 .chat-message {
@@ -404,4 +403,72 @@ body {
     .chat-panel.empty .chat-body { padding: 0 16px; }
     .input-area { padding: 8px 16px 14px; }
     .welcome h2 { font-size: 20px; }
+}
+
+/* ---------- 单据识别弹窗 ---------- */
+.ocr-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: rgba(15, 23, 42, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+}
+
+.ocr-modal[hidden] {
+    display: none;
+}
+
+.ocr-modal-panel {
+    width: min(920px, 100%);
+    height: min(760px, 100%);
+    background: #ffffff;
+    border-radius: 16px;
+    overflow: hidden;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+    display: flex;
+    flex-direction: column;
+}
+
+.ocr-modal-panel iframe {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    border: none;
+    display: block;
+}
+
+/* 弹窗被拦截时，在识别窗顶部提示用户手动打开 Job 页面 */
+.ocr-modal-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 16px;
+    background: #fff7ed;
+    border-bottom: 1px solid #fed7aa;
+    font-size: 13px;
+    line-height: 1.5;
+    color: #9a3412;
+}
+
+.ocr-modal-bar[hidden] {
+    display: none;
+}
+
+.ocr-modal-bar .job-open-btn {
+    border: none;
+    border-radius: 16px;
+    background: #ea580c;
+    color: #ffffff;
+    font: inherit;
+    padding: 6px 14px;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.ocr-modal-bar .job-open-btn:hover {
+    background: #c2410c;
 }

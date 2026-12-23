@@ -6,7 +6,182 @@ function escapeHtml(value) {
 const WELCOME_HTML = `
     <div class="welcome" id="welcome">
         <p>直接输入你的问题即可，例如「近三个月每月海运总重量」。</p>
+        <p>需要录入单证时，输入「创建一个 job」或「create ai booking」：先识别单证，识别成功后自动打开 Job 页面并回填。</p>
     </div>`;
+
+// 四种 Job 页面属于业务系统（ASP.NET）项目，按登录身份里的 domain 拼出完整地址
+const JOB_PAGES = {
+    'sea-export': { label: '海运出口', code: 'OE', path: 'OceanSystemSoft/OceanExport/OceanBookingDetailYes4.aspx?news=news' },
+    'sea-import': { label: '海运进口', code: 'OI', path: 'OceanSystemSoft/OceanImport/OceanBookingDetailImport4.aspx?news=news' },
+    'air-export': { label: '空运出口', code: 'AE', path: 'OceanSystemSoft/AirExport/AirHawbDetail4.aspx?news=news' },
+    'air-import': { label: '空运进口', code: 'AI', path: 'OceanSystemSoft/AirImport/AirHawbDetailImport4.aspx?news=news' }
+};
+
+// 输入「创建一个 job / booking」时选择 Job 页面：支持 oe/oi/ae/ai 缩写，
+// 也支持 海运/空运、出口/进口 描述，未指定时默认海运出口
+function detectJobPage(text) {
+    if (!/(创建|新建|新增|create|new)/i.test(text) || !/(job|booking)/i.test(text)) return '';
+
+    // 直接输入业务缩写：oe 海运出口 / oi 海运进口 / ae 空运出口 / ai 空运进口
+    const abbreviation = /\b(oe|oi|ae|ai)\b/i.exec(text);
+    if (abbreviation) {
+        return { oe: 'sea-export', oi: 'sea-import', ae: 'air-export', ai: 'air-import' }[abbreviation[1].toLowerCase()];
+    }
+
+    const firstIndex = pattern => {
+        const match = pattern.exec(text);
+        return match ? match.index : -1;
+    };
+    const air = firstIndex(/空运|航空|air/i);
+    const sea = firstIndex(/海运|海洋|ocean|sea/i);
+    const mode = air !== -1 && (sea === -1 || air < sea) ? 'air' : 'sea';
+    const inbound = firstIndex(/进口|import/i);
+    const outbound = firstIndex(/出口|export/i);
+    const direction = inbound !== -1 && (outbound === -1 || inbound < outbound) ? 'import' : 'export';
+    return `${mode}-${direction}`;
+}
+
+// 业务系统站点根路径：优先用登录身份里的 domain（如 http://192.168.1.188 或 /gica），缺省退回当前站点
+function jobSiteBase() {
+    const domain = String((currentIdentity() || {}).domain || '').trim();
+    if (!domain) return window.location.origin;
+    if (domain.startsWith('/')) return window.location.origin + domain.replace(/\/+$/, '');
+    const withScheme = /^https?:\/\//i.test(domain) ? domain : `${window.location.protocol}//${domain}`;
+    return withScheme.replace(/\/+$/, '');
+}
+
+// Job 页面在业务系统域名下，与本页不同源：只保留窗口引用，用 postMessage 回填
+let jobWindow = null;
+let jobTargetOrigin = '';
+let jobReady = false;           // 业务系统页面已加载完成并发来 CHILD_READY
+let jobOpenAttempted = false;   // 已经打开（或尝试打开）过 Job 页面，后续识别不再开新窗口
+let pendingJob = null;          // { type, data }：本次识别要回填的 Job 类型与结果
+
+// 先只弹出识别窗口；识别成功后打开 Job 页面，识别窗保持打开以便多次识别
+function openOcrModal(jobType) {
+    const page = JOB_PAGES[jobType];
+    jobWindow = null;
+    jobTargetOrigin = '';
+    jobReady = false;
+    jobOpenAttempted = false;
+    pendingJob = { type: jobType, data: null };
+    hideOpenJobBar();
+    document.getElementById('ocrFrame').src = `ocr.html?t=BL&job=${page.code}&v=${Date.now()}`;
+    document.getElementById('ocrModal').hidden = false;
+}
+
+function closeOcrModal() {
+    document.getElementById('ocrModal').hidden = true;
+    document.getElementById('ocrFrame').src = 'about:blank';
+    hideOpenJobBar();
+}
+
+function hideOpenJobBar() {
+    document.getElementById('ocrModalBar').hidden = true;
+}
+
+// 浏览器拦截弹窗时，在识别窗顶部提示手动打开（点击才算用户手势，才允许开窗）
+function showOpenJobBar(page) {
+    document.getElementById('ocrModalBarText').textContent = `识别完成，但浏览器拦截了新窗口，请打开${page.label} Job 页面。`;
+    document.getElementById('ocrOpenJobBtn').textContent = `打开${page.label} Job 页面并回填`;
+    document.getElementById('ocrModalBar').hidden = false;
+}
+
+// Job 页面加载完会 postMessage CHILD_READY，收到后再发识别结果；
+// 页面未就绪时结果先留在 pendingJob 里，就绪后自动补发。
+function sendJobResult() {
+    if (!pendingJob || !jobReady || !jobWindow || jobWindow.closed) return;
+    jobWindow.postMessage({ type: 'OCR_RESULT', data: pendingJob.data || {} }, jobTargetOrigin);
+}
+
+// 打开 Job 页面（每次「创建一个 job」只开一次，之后复用同一个页面）
+function openJobPage() {
+    if (!pendingJob) return false;
+    const page = JOB_PAGES[pendingJob.type];
+    const url = `${jobSiteBase()}/${page.path}`;
+    jobTargetOrigin = new URL(url).origin;
+    jobReady = false;
+    const opened = window.open(url, '_blank');
+    jobOpenAttempted = true;
+    if (!opened) {
+        showOpenJobBar(page);
+        return false;
+    }
+    jobWindow = opened;
+    hideOpenJobBar();
+    return true;
+}
+
+function handleOcrResult(data) {
+    if (!pendingJob) return;
+    pendingJob.data = data || {};
+    const page = JOB_PAGES[pendingJob.type];
+    hideOpenJobBar();
+
+    // 已经打开过 Job 页面：直接用最新结果更新，不再开新窗口
+    if (jobWindow && !jobWindow.closed) {
+        if (jobReady) {
+            sendJobResult();
+            addMessage(`已把本次识别结果更新到${escapeHtml(page.label)} Job 页面。`);
+        } else {
+            addMessage(`${escapeHtml(page.label)} Job 页面还在加载，就绪后会自动回填本次识别结果。`);
+        }
+        return;
+    }
+    if (jobOpenAttempted) {
+        showOpenJobBar(page);
+        return;
+    }
+    if (openJobPage()) {
+        addMessage(`识别完成，正在打开${escapeHtml(page.label)} Job 页面并回填识别结果。可以继续识别，结果会更新到同一页面。`);
+    }
+}
+
+// 消息统一解析：业务系统的子页面用 JSON 字符串发送，本站 OCR 页面发送对象
+function parseMessage(data) {
+    if (typeof data === 'string') {
+        try {
+            return JSON.parse(data);
+        } catch (ignored) {
+            return null;
+        }
+    }
+    return data && typeof data === 'object' ? data : null;
+}
+
+window.addEventListener('message', event => {
+    const payload = parseMessage(event.data);
+    if (!payload) return;
+
+    // 业务系统 Job 页面加载完成：即使 window.open 没返回引用，也可以用 event.source 回填
+    if (payload.type === 'CHILD_READY') {
+        if (!jobOpenAttempted || event.origin !== jobTargetOrigin || !event.source) return;
+        jobWindow = event.source;
+        jobReady = true;
+        hideOpenJobBar();
+        sendJobResult();
+        return;
+    }
+
+    // 本站 OCR 页面的回传
+    if (event.origin !== window.location.origin) return;
+    if (payload.type === 'OCR_RESULT') {
+        handleOcrResult(payload.data);
+    } else if (payload.type === 'OCR_CLOSE') {
+        closeOcrModal();
+    }
+});
+
+document.getElementById('ocrOpenJobBtn').addEventListener('click', () => {
+    if (!pendingJob) return;
+    const page = JOB_PAGES[pendingJob.type];
+    if (openJobPage()) {
+        addMessage(`正在打开${escapeHtml(page.label)} Job 页面，页面就绪后自动回填识别结果。`);
+    }
+});
+document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !document.getElementById('ocrModal').hidden) closeOcrModal();
+});
 
 function resetChat() {
     document.getElementById('chatHistory').innerHTML = WELCOME_HTML;
@@ -202,6 +377,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!hasLogin) return;
         const question = input.value.trim();
         if (!question) return;
+        // 创建 Job 的指令不进入对话：先弹识别窗口，识别成功后再打开 Job 页面并回填
+        const jobPage = detectJobPage(question);
+        if (jobPage) {
+            input.value = '';
+            autoSize();
+            openOcrModal(jobPage);
+            return;
+        }
         input.value = '';
         autoSize();
         addMessage(escapeHtml(question), 'user');

@@ -1,0 +1,195 @@
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    background: #f4f6f9;
+    color: #1e293b;
+    min-height: 100vh;
+}
+
+.ocr-panel {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    height: 100vh;
+    padding: 18px 22px 22px;
+}
+
+.ocr-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.ocr-title h1 {
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
+}
+
+.ocr-subtitle {
+    font-size: 12px;
+    color: #94a3b8;
+    margin-top: 2px;
+}
+
+.ocr-actions {
+    display: flex;
+    gap: 10px;
+}
+
+.btn {
+    border: 1px solid transparent;
+    border-radius: 20px;
+    padding: 8px 20px;
+    font-size: 14px;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background 0.2s, border-color 0.2s;
+}
+
+.btn.primary {
+    background: #1e293b;
+    color: #fde68a;
+}
+
+.btn.primary:hover:enabled {
+    background: #0f172a;
+}
+
+.btn.ghost {
+    background: #ffffff;
+    border-color: #d8dee7;
+    color: #334155;
+}
+
+.btn.ghost:hover {
+    background: #f1f5f9;
+}
+
+.btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+/* ---------- 拖拽区 ---------- */
+.drop-zone {
+    border: 2px dashed #cbd5e1;
+    border-radius: 12px;
+    background: #fbfcfe;
+    padding: 22px 18px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.2s, background 0.2s;
+}
+
+.drop-zone:hover,
+.drop-zone.dragover {
+    border-color: #1e293b;
+    background: #f1f5f9;
+}
+
+.drop-zone p {
+    font-size: 14px;
+    color: #475569;
+}
+
+.drop-zone .drop-hint {
+    font-size: 12px;
+    color: #94a3b8;
+    margin-top: 6px;
+}
+
+.file-name {
+    margin-top: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #1e293b;
+    word-break: break-all;
+}
+
+.status-msg {
+    margin-top: 4px;
+    font-size: 12px;
+    color: #64748b;
+    word-break: break-all;
+}
+
+/* ---------- 文本与结果 ---------- */
+textarea {
+    width: 100%;
+    height: 260px;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 10px 12px;
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1.6;
+    color: #1e293b;
+    background: #fbfcfe;
+    outline: none;
+    resize: vertical;
+}
+
+textarea:focus {
+    background: #ffffff;
+    border-color: #94a3b8;
+}
+
+#result {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    background: #ffffff;
+    border: 1px solid #e9eef5;
+    border-radius: 10px;
+    padding: 14px;
+    font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
+    font-size: 12px;
+    line-height: 1.6;
+    color: #334155;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* ---------- 加载遮罩 ---------- */
+.overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    background: rgba(255, 255, 255, 0.86);
+    border-radius: 14px;
+    z-index: 5;
+}
+
+.overlay[hidden] {
+    display: none;
+}
+
+.spinner {
+    width: 44px;
+    height: 44px;
+    border: 5px solid #e2e8f0;
+    border-top-color: #1e293b;
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+}
+
+.overlay-text {
+    font-size: 14px;
+    color: #334155;
+}
+
+@keyframes spin {
+    to { transform: rotate(360deg); }
+}

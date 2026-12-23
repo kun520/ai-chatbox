@@ -21,6 +21,12 @@ qdrant-client>=1.12,<2.0
 sentence-transformers>=3.0,<4.0
 pypdf>=5.0,<6.0
 
+# 单据识别（OCR）与公司/城市匹配
+rapidfuzz>=3.9,<4.0
+PyMuPDF>=1.24.3,<2.0
+python-docx>=1.1,<2.0
+openpyxl>=3.1,<4.0
+
 # Optional: LoRA fine-tuning (requires a CUDA-capable PyTorch installation)
 transformers>=4.46,<5.0
 datasets>=3.0,<4.0

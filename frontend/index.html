@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>MCE AI System</title>
     <link rel="icon" type="image/png" href="./img/logo.png" />
-    <link rel="stylesheet" href="css/style.css?v=20261208f" />
+    <link rel="stylesheet" href="css/style.css?v=20261222d" />
 </head>
 <body>
     <div class="app-container">
@@ -35,7 +35,17 @@
             </div>
         </main>
     </div>
-    <script src="js/api.js?v=20261208f"></script>
-    <script src="js/app.js?v=20261208f"></script>
+    <!-- 单据识别弹窗：由「创建一个 job」触发，识别结果回填到业务系统的 Job 页面 -->
+    <div class="ocr-modal" id="ocrModal" hidden>
+        <div class="ocr-modal-panel">
+            <div class="ocr-modal-bar" id="ocrModalBar" hidden>
+                <span id="ocrModalBarText"></span>
+                <button type="button" class="job-open-btn" id="ocrOpenJobBtn">打开 Job 页面并回填</button>
+            </div>
+            <iframe id="ocrFrame" title="单据识别" src="about:blank"></iframe>
+        </div>
+    </div>
+    <script src="js/api.js?v=20261222a"></script>
+    <script src="js/app.js?v=20261222g"></script>
 </body>
 </html>

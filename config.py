@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     openai_api_key: str
     openai_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     chat_model: str = "qwen3.7-plus"
+    # 单据识别（OCR）模型：视觉模型处理图片/PDF，文本模型处理纯文本；留空则使用 chat_model。
+    ocr_vision_model: str = ""
+    ocr_text_model: str = "qwen3.6-flash"
     embedding_model: str = "BAAI/bge-small-zh-v1.5"
     # Mirror for huggingface.co when the default host is unreachable.
     hf_endpoint: str | None = None

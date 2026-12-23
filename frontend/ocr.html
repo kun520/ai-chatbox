@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI Booking Choose File</title>
+    <link rel="icon" type="image/png" href="./img/logo.png" />
+    <link rel="stylesheet" href="css/ocr.css?v=20261222b" />
+</head>
+<body>
+<div class="ocr-panel">
+    <header class="ocr-header">
+        <div class="ocr-title">
+            <h1>AI Booking Choose File</h1>
+            <p class="ocr-subtitle" id="docTypeLabel"></p>
+        </div>
+        <div class="ocr-actions">
+            <button type="button" class="btn primary" id="startBtn">DoAI</button>
+            <button type="button" class="btn ghost" id="closeBtn">Close</button>
+        </div>
+    </header>
+
+    <div class="drop-zone" id="dropZone">
+        <p>Choose file or drag a file here.</p>
+        <p class="drop-hint">支持图片、PDF、Word、Excel、CSV、TXT</p>
+        <div class="file-name" id="fileName"></div>
+        <div class="status-msg" id="fileStatus"></div>
+        <input type="file" id="fileInput" accept=".jpg,.jpeg,.png,.bmp,.webp,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt" hidden />
+    </div>
+
+    <textarea id="textInput" placeholder="File content will appear here after selection, or paste text here.."></textarea>
+
+    <pre id="result">Waiting for recognition...</pre>
+
+    <div class="overlay" id="overlay" hidden>
+        <div class="spinner"></div>
+        <div class="overlay-text">Recognizing, please wait...</div>
+    </div>
+</div>
+<script src="js/vendor/mammoth.browser.min.js?v=1.6.0"></script>
+<script src="js/vendor/xlsx.full.min.js?v=0.20.1"></script>
+<script src="js/ocr.js?v=20261222f"></script>
+</body>
+</html>

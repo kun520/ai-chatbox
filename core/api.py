@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import tempfile
+import time
 import warnings
 from pathlib import Path
 
@@ -26,6 +27,8 @@ from config import settings
 from core.askings import list_askings, save_asking
 from core.graph import ask
 from core.ingestion import SUPPORTED_SUFFIXES, ingest_files
+from core.matching import enrich_fields, reload_matcher
+from core.ocr import recognize
 from core.schemas import (
     COMPANY_CODE_ERROR,
     AskingSummaryList,
@@ -49,7 +52,7 @@ async def disable_frontend_cache(request: Request, call_next):
     """Always revalidate the page and its assets so JS fixes reach browsers."""
     response = await call_next(request)
     path = request.url.path
-    if path in ("/", "/index.html") or path.startswith(("/js/", "/css/")):
+    if path.endswith(".html") or path.startswith(("/js/", "/css/")):
         response.headers["Cache-Control"] = "no-store, must-revalidate"
     return response
 
@@ -137,6 +140,45 @@ def query_tsql(payload: ChatRequest, request: Request) -> dict:
         # Keep error bodies JSON so the browser can always show a useful error.
         raise HTTPException(status_code=502, detail=result)
     return result
+
+
+@app.post("/api/ocr/recognize")
+def ocr_recognize(
+    request: Request,
+    doc_type: str = Form("DEFAULT"),
+    text: str = Form(""),
+    file: UploadFile | None = File(None),
+) -> dict:
+    """单据识别：图片/PDF/文本 → 结构化字段，并按业务库补齐公司、城市编码。"""
+    identity = _resolve_login(request)
+    if not text.strip() and file is None:
+        raise HTTPException(status_code=400, detail="请提供文本或文件")
+
+    content = file.file.read() if file is not None else b""
+    ocr_start = time.perf_counter()
+    try:
+        result = recognize(text, content, file.filename if file is not None else "", doc_type)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail={"error": str(exc)}) from exc
+    result["ocr_time"] = round(time.perf_counter() - ocr_start, 3)
+    if doc_type != "DEFAULT":
+        result["doc_type"] = doc_type
+
+    match_start = time.perf_counter()
+    result["data"] = enrich_fields(result.get("data") or {}, identity["domain"])
+    result["match_time"] = round(time.perf_counter() - match_start, 3)
+    return result
+
+
+@app.post("/api/match/reload")
+def reload_matching(request: Request) -> dict:
+    """公司/城市对照数据有更新时重建当前站点的匹配缓存。"""
+    identity = _resolve_login(request)
+    try:
+        counts = reload_matcher(identity["domain"])
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail={"error": f"刷新匹配数据失败: {exc}"}) from exc
+    return {"status": "success", "message": f"已刷新公司 {counts['companies']} 条、城市 {counts['cities']} 条"}
 
 
 app.mount("/", StaticFiles(directory=str(settings.project_root / "frontend"), html=True), name="frontend")
